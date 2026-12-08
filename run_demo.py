@@ -1,9 +1,13 @@
+"""
+Runs Claimora against all sample claims for the default policy set.
+Usage: export GROQ_API_KEY=your_key_here && python run_demo.py
+"""
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from app.agent import TravelReimbursementAgent
+from app.agent import ClaimoraEngine
 
 DATA_DIR = Path(__file__).parent / "data"
 OUT_DIR = Path(__file__).parent / "outputs"
@@ -14,12 +18,12 @@ def main():
     with open(DATA_DIR / "claims.json") as f:
         claims = json.load(f)
 
-    agent = TravelReimbursementAgent()
+    engine = ClaimoraEngine()
     all_results = []
 
     for claim in claims:
         print(f"\n{'='*70}\nEvaluating {claim['claim_id']} ({claim['category']}, ₹{claim['amount']})...")
-        result = agent.evaluate_claim(claim)
+        result = engine.evaluate_claim(claim, policy_set="default")
         all_results.append({"claim": claim, **result})
 
         d = result["decision"]
@@ -32,7 +36,6 @@ def main():
     out_path = OUT_DIR / "sample_results.json"
     with open(out_path, "w") as f:
         json.dump(all_results, f, indent=2)
-
     print(f"\n{'='*70}\nSaved {len(all_results)} results to {out_path}")
 
 

@@ -1,190 +1,536 @@
-# Travel Reimbursement Approval Agent
+# Claimora
 
-A personal project exploring agentic GenAI design — an agent that reads a travel reimbursement claim, checks it against policy and limits using real tools, and returns a decision: Approved, Partially Approved, Rejected, or Manual Review.
+### Policy-Grounded Agentic Claims Approval System
 
----
+Claimora is an agentic AI system for evaluating travel and expense claims against a configurable policy set.
 
-## 1. Quick Start
+The system uses an LLM for reasoning and tool selection, while deterministic application code handles critical business rules and safety checks.
 
-```bash
-# 1. Clone/unzip and enter the project
-cd travel-reimbursement-agent
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Set your free Groq API key (https://console.groq.com/keys)
-cp .env.example .env
-# edit .env and paste your key, then:
-export GROQ_API_KEY=your_key_here
-
-# 4. Run the unit tests for the deterministic tool layer (no API key needed)
-python -m pytest tests/test_tools.py -v
-
-# 5. Run the batch demo — evaluates all 5 sample claims end-to-end
-python run_demo.py
-# results saved to outputs/sample_results.json
-
-# 6. (Optional) Run the API + simple UI
-uvicorn app.main:app --reload --port 8000
-# then open frontend.html in a browser (serve it via `python -m http.server`
-# from the project root so it can load data/claims.json, e.g.:
-python -m http.server 5500
-# then visit http://localhost:5500/frontend.html
-```
-
-No paid services are required — Groq's free tier is used for the LLM, and
-all "RAG" context grounding is done against a local markdown file (no vector
-DB / no paid embeddings needed for a policy doc this size).
+> **Demo note:** The included travel and expense policy is an illustrative configuration for demonstration purposes. It is not an actual company policy or real company data.
 
 ---
 
-## 2. Architecture
+## Overview
 
+A claim is evaluated through the following workflow:
+
+```text
+Claim
+  │
+  ▼
+FastAPI
+  │
+  ▼
+Claimora Agent
+  │
+  ├──► policy_lookup
+  ├──► limit_checker
+  ├──► receipt_validator
+  └──► duplicate_detector
+  │
+  ▼
+submit_decision
+  │
+  ▼
+Deterministic Safety Guardrails
+  │
+  ▼
+Pydantic Validation
+  │
+  ▼
+Final Decision
 ```
-Claim (JSON) ──> Agent (LLM + tool-calling loop)
-                     │
-                     ├── policy_lookup        (context grounding)
-                     ├── limit_checker        (per-diem / category limits)
-                     ├── receipt_validator    (missing docs, date mismatch, late submission)
-                     └── duplicate_detector   (claim history match)
-                     │
-                     ▼
-            LLM proposes: decision + amounts + confidence + explanation
-                     │
-                     ▼
-       Code-enforced safety overrides (cannot be talked around by the LLM):
-         - amount > ₹25,000  → forced Manual Review
-         - confidence < 0.6  → forced Manual Review
-         - duplicate flagged → forced Manual Review
-                     │
-                     ▼
-         Pydantic-validated structured JSON output + audit trail
-```
 
-### Why a direct tool-calling loop instead of LangChain/CrewAI/AutoGen?
+The agent can return one of four decisions:
 
-This is a single-agent, single-turn-per-claim workflow — there's no need for
-multi-agent orchestration, memory chains, or a planning framework. A
-transparent function-calling loop against Groq's OpenAI-compatible API is:
-- Easier to **audit** (every tool call and result is logged, see `audit_trail`)
-- Easier to **debug and explain** in an interview
-- Fewer moving parts that could fail or behave unpredictably
-
-This was a deliberate design decision to keep the architecture simple, maintainable, and easy to reason about. A framework would be justified if this evolved into a multi-agent system (for example, a separate agent interacting with finance or ERP systems), but it isn't necessary for this workflow.
-
-### Why is policy grounding not a vector database?
-
-The mock policy is a single short markdown file. A section-based lookup
-(`policy_lookup` in `app/tools.py`) gives accurate, citable context without
-the overhead of embeddings/vector storage. For a real, much larger policy
-corpus, the same function signature would just swap its internals for
-embedding similarity search (e.g., `sentence-transformers` + FAISS) — the
-rest of the agent is unaffected.
-
-### Why are safety overrides code-enforced rather than trusted to the LLM?
-
-LLMs can be confidently wrong. For business workflows like expense reimbursement, reliability is more important than trusting every model response. That's why the three highest priority rules, global amount threshold, low confidence, and duplicate detection, are enforced in Python after the LLM responds rather than relying only on prompting.
-
-The LLM can still recommend Manual Review for ambiguous cases such as conflicting information, missing receipt context, or approvals requiring additional sign-off. The rule-based overrides act as a safety layer, not a replacement for the model's reasoning.
+- **Approved**
+- **Partially Approved**
+- **Rejected**
+- **Manual Review**
 
 ---
 
-## 3. Sample Data
+## Why an Agentic Approach?
 
-| File | Purpose |
+Claim evaluation involves multiple sources of evidence.
+
+Instead of asking an LLM to make a decision from a single prompt, Claimora gives the model access to deterministic tools.
+
+The model decides which tools it needs, receives their results, and then submits a structured decision.
+
+```text
+LLM
+ │
+ ├── policy_lookup
+ ├── limit_checker
+ ├── receipt_validator
+ └── duplicate_detector
+ │
+ ▼
+Evidence
+ │
+ ▼
+submit_decision()
+```
+
+This separates:
+
+- **LLM reasoning and orchestration**
+- **Deterministic business logic**
+- **Final safety enforcement**
+
+Critical business controls are not delegated entirely to the model.
+
+---
+
+## Core Architecture
+
+### 1. Claim Input
+
+The API accepts a structured claim containing:
+
+- Claim ID
+- Employee ID
+- Employee name
+- Category
+- City
+- Expense date
+- Amount
+- Vendor
+- Description
+- Receipt information
+- Submission date
+- Policy set
+
+The request is validated using Pydantic before reaching the agent.
+
+### 2. Agent
+
+`app/agent.py` contains the core agentic orchestration.
+
+Responsibilities:
+
+- Send the claim and policy context to the LLM
+- Provide available tools through function calling
+- Execute tool calls
+- Maintain the current request's audit trail
+- Require the final decision through `submit_decision`
+- Apply deterministic safety guardrails
+- Validate the final result with Pydantic
+
+The agent uses direct LLM function calling rather than an agent framework.
+
+### 3. Tools
+
+`app/tools.py` contains deterministic tools.
+
+#### `policy_lookup`
+
+Retrieves the relevant policy sections for a claim category or topic.
+
+The current implementation uses lightweight section-based retrieval rather than a vector database because the demonstration policy is small and structured.
+
+#### `limit_checker`
+
+Checks the claim amount against the configured category and city-tier limit.
+
+Example:
+
+```text
+Meals + Pune
+Claimed: ₹2,600
+Limit: ₹1,800
+
+Excess: ₹800
+```
+
+#### `receipt_validator`
+
+Checks:
+
+- Whether a receipt is required
+- Whether the receipt is attached
+- Receipt date consistency
+- Submission window
+
+#### `duplicate_detector`
+
+Checks claim history using:
+
+- Employee
+- Amount similarity
+- Vendor similarity
+- Date proximity
+
+A suspected duplicate is routed to Manual Review rather than being automatically rejected.
+
+---
+
+## Deterministic Safety Layer
+
+The LLM proposes a decision, but the application performs final safety checks.
+
+Current guardrails include:
+
+### Manual-review threshold
+
+Claims above the configured global threshold are routed to Manual Review.
+
+### Low confidence
+
+Low model-reported confidence triggers Manual Review.
+
+### Duplicate detection
+
+A likely duplicate detected by the deterministic duplicate detector triggers Manual Review.
+
+### Financial invariant
+
+For resolved decisions:
+
+```text
+approved_amount + deducted_amount
+=
+claimed_amount
+```
+
+If this invariant fails, the system does not trust the model's financial output and routes the claim to Manual Review.
+
+### Decision consistency
+
+The system also checks that the amounts are consistent with the decision type.
+
+For example:
+
+```text
+Approved
+→ approved = claim amount
+→ deducted = 0
+
+Rejected
+→ approved = 0
+→ deducted = claim amount
+
+Partially Approved
+→ approved > 0
+→ deducted > 0
+→ approved + deducted = claim amount
+```
+
+This is an important design principle:
+
+> **The LLM handles reasoning, while deterministic code protects critical business controls.**
+
+---
+
+## Policy Sets
+
+Claimora is designed to be policy-agnostic.
+
+Policy configuration is separated from the agent and tools:
+
+```text
+data/
+└── policies/
+    └── default/
+        ├── policy.md
+        ├── limits.json
+        └── claim_history.json
+```
+
+A different organization or claim type can use a different policy set without modifying the core agent logic.
+
+The policy configuration contains:
+
+- Policy rules
+- City tiers
+- Category limits
+- Receipt thresholds
+- Manual-review thresholds
+- Historical claims
+
+This allows the same decision engine to be reused with different policy configurations.
+
+---
+
+## Project Structure
+
+```text
+claimora/
+│
+├── app/
+│   ├── agent.py          # Agentic orchestration and LLM tool calling
+│   ├── tools.py          # Deterministic business tools
+│   ├── schema.py         # Pydantic decision contract
+│   └── main.py           # FastAPI API layer
+│
+├── data/
+│   ├── policies/
+│   │   └── default/
+│   │       ├── policy.md
+│   │       ├── limits.json
+│   │       └── claim_history.json
+│   │
+│   └── claims.json       # Demo claims
+│
+├── tests/
+│   └── test_tools.py     # Tool-level tests
+│
+├── frontend.html         # Claimora demonstration UI
+├── run_demo.py           # Batch demonstration runner
+├── requirements.txt
+├── .env                  # Local API configuration
+└── README.md
+```
+
+---
+
+## Technology Stack
+
+| Component | Technology |
 |---|---|
-| `data/policy.md` | Mock 8-section travel policy |
-| `data/limits.json` | Per-diem/limit table by category and city tier |
-| `data/claims.json` | 5 sample claims covering all 4 outcomes |
-| `data/claim_history.json` | Prior claims used for duplicate detection |
-
-Sample claims were deliberately designed to hit each decision bucket:
-
-| Claim | Scenario | Expected outcome |
-|---|---|---|
-| CLM-1001 | Clean meal claim, within limit, receipt attached | Approved |
-| CLM-1002 | Meal claim over per-diem limit, includes alcohol | Partially Approved |
-| CLM-1003 | Lodging claim with no receipt, late submission | Rejected / Manual Review |
-| CLM-1004 | Flight over ₹25,000 + unauthorized business-class upgrade | Manual Review (global threshold) |
-| CLM-1005 | Near-identical resubmission of CLM-1002 | Manual Review (duplicate flagged) |
+| Language | Python |
+| API | FastAPI |
+| LLM | OpenAI GPT-OSS 120B via Groq |
+| LLM interaction | Native function/tool calling |
+| Validation | Pydantic |
+| Policy retrieval | Lightweight section retrieval |
+| Frontend | HTML, CSS, JavaScript |
+| Testing | pytest |
 
 ---
 
-## 4. Structured Output Schema
+## Why No LangChain / Agent Framework?
 
-Every decision is validated against a strict Pydantic schema
-(`app/schema.py`) before being returned — invalid/incomplete LLM output
-cannot pass through silently:
+Claimora currently uses direct LLM function calling rather than LangChain, CrewAI, or another agent framework.
+
+The workflow contains one agent, a small deterministic tool set, and a relatively short decision loop.
+
+Using direct tool calling keeps the implementation:
+
+- Easier to understand
+- Easier to debug
+- Easier to audit
+- Lower in abstraction overhead
+- Explicit about every tool invocation
+
+A framework could be introduced later if the orchestration becomes significantly more complex.
+
+---
+
+## Why No Vector Database?
+
+The current policy is small and structured into explicit sections.
+
+For this use case, lightweight section retrieval is sufficient.
+
+A vector database would become more useful when the system needs to search a much larger knowledge base containing:
+
+- Many policy documents
+- HR policies
+- Regional regulations
+- Contract documents
+- Historical policy versions
+- Large enterprise knowledge bases
+
+The current implementation intentionally avoids adding that infrastructure prematurely.
+
+---
+
+## API
+
+### Health Check
+
+```http
+GET /
+```
+
+Example:
 
 ```json
 {
-  "claim_id": "CLM-1002",
-  "decision": "Partially Approved",
-  "approved_amount": 1800,
-  "deducted_amount": 800,
-  "missing_documents": [],
-  "policy_reference": "Section 2: Per Diem & Meal Allowance",
-  "confidence": 0.88,
-  "explanation": "Claim exceeds the Tier1 meal per-diem limit and includes alcohol, which is never reimbursable; approved at the policy cap.",
-  "tools_used": ["policy_lookup", "limit_checker", "receipt_validator"]
+  "status": "ok",
+  "service": "claimora",
+  "agent": "ClaimoraAgent"
 }
 ```
 
----
+### Evaluate Claim
 
-## 5. Assumptions & Limitations
+```http
+POST /evaluate-claim
+```
 
-**Assumptions**
-- All claim data is mock/synthetic; no real employee or company information.
-- A single LLM call per tool decision is sufficient (no retries/voting needed
-  for this scope).
-- City tiers are hardcoded into `limits.json` rather than looked up from an
-  external HR system.
+The endpoint accepts a structured claim and returns:
 
-**Known limitations**
-- Policy retrieval is section/keyword-based, not semantic embedding search —
-  fine for one short policy doc, would need upgrading for a larger real
-  policy corpus with more nuanced phrasing.
-- Duplicate detection is a deterministic exact-ish match (employee + amount
-  ±1% + vendor similarity + date proximity). It would miss more disguised
-  duplicates (e.g., split into two smaller claims) — flagged as a "what I'd
-  improve next."
-- No persistent database — claim history is a static JSON file, not a live
-  store of past decisions.
-- No authentication/authorization layer (kept out of scope for this prototype).
+```text
+decision
+audit_trail
+policy_set
+```
 
-**What I'd improve with more time**
-- Swap policy_lookup for embedding-based retrieval to scale to a full real
-  policy handbook.
-- Add a feedback loop where Manual Review human decisions are logged and
-  used to refine prompt/tool logic over time.
-- Add an evaluation harness that scores agent decisions against a larger
-  labeled claim set automatically (precision/recall on each decision class).
-- Add MCP-based tool exposure so the same tools can be reused by other internal AI agents.
+The audit trail records the deterministic tools executed during evaluation and their results.
 
 ---
 
-## 6. Project Structure
+## Running Locally
 
+### 1. Install dependencies
+
+```bash
+python -m pip install -r requirements.txt
 ```
-travel-reimbursement-agent/
-├── app/
-│   ├── agent.py        # Core agentic loop + safety overrides
-│   ├── tools.py         # 4 deterministic tool functions + LLM tool schemas
-│   ├── schema.py         # Pydantic output schema
-│   └── main.py            # FastAPI endpoint
-├── data/
-│   ├── policy.md
-│   ├── limits.json
-│   ├── claims.json
-│   └── claim_history.json
-├── tests/
-│   └── test_tools.py     # Unit tests, no API key required
-├── outputs/
-│   └── sample_results.json   # generated by run_demo.py
-├── frontend.html          # Minimal demo UI
-├── run_demo.py             # Batch evaluator for all sample claims
-├── requirements.txt
-└── README.md
+
+### 2. Configure the environment
+
+Create `.env`:
+
+```env
+GROQ_API_KEY=your_api_key_here
 ```
+
+Do not commit `.env` to Git.
+
+### 3. Start the FastAPI backend
+
+```bash
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+Backend:
+
+```text
+http://localhost:8000
+```
+
+### 4. Start the frontend
+
+From the project root:
+
+```bash
+python -m http.server 5500
+```
+
+Open:
+
+```text
+http://localhost:5500/frontend.html
+```
+
+---
+
+## Running Tests
+
+Run the deterministic tool tests:
+
+```bash
+python -m pytest tests/test_tools.py -v
+```
+
+The tests cover the core business tools independently from the LLM.
+
+This keeps deterministic business logic testable without requiring an LLM call for every test.
+
+---
+
+## Demo Scenarios
+
+The included sample claims demonstrate different decision paths.
+
+### Approved
+
+A claim within the configured limit with valid documentation and no duplicate match can be approved.
+
+### Partially Approved
+
+A claim exceeding its configured limit can be partially approved, with the excess amount deducted according to policy.
+
+### Rejected
+
+A claim can be rejected when policy and documentation requirements are not satisfied.
+
+### Manual Review
+
+Manual Review can be triggered by deterministic conditions such as:
+
+- Amount above the global threshold
+- Suspected duplicate
+- Low confidence
+- Conflicting information
+- Invalid financial output from the model
+
+The demo therefore shows both:
+
+```text
+LLM proposed decision
+        ↓
+Application safety layer
+        ↓
+Final decision
+```
+
+---
+
+## Design Principles
+
+### 1. LLMs for reasoning, code for critical controls
+
+The model is useful for interpreting policy and selecting tools.
+
+Financial calculations, thresholds, validation, and safety controls remain deterministic.
+
+### 2. Tools provide evidence
+
+The LLM does not need to memorize the policy or claim history.
+
+It retrieves evidence through tools.
+
+### 3. Structured output
+
+The final decision is submitted through a dedicated `submit_decision` tool and validated using Pydantic.
+
+### 4. Auditable decisions
+
+Every executed business tool is recorded in the audit trail.
+
+### 5. Policy-agnostic architecture
+
+Company-specific policy data is separated from the core agent.
+
+---
+
+## Future Extensions
+
+Potential future improvements include:
+
+- Email-based claim ingestion
+- Receipt/OCR processing
+- Database-backed claim history
+- Authentication and authorization
+- Human approval workflows
+- Policy versioning
+- Observability and tracing
+- Asynchronous processing
+- Enterprise document retrieval
+- Multi-agent workflows for complex approval chains
+
+These are not required by the current implementation and are intentionally kept outside the core demo.
+
+---
+
+## Project Status
+
+**Current:** Functional agentic claims evaluation prototype.
+
+The current implementation demonstrates:
+
+- LLM reasoning
+- Native tool calling
+- Policy grounding
+- Deterministic business validation
+- Duplicate detection
+- Safety guardrails
+- Structured output validation
+- FastAPI integration
+- Frontend visualization
+- Audit trail

@@ -1,7 +1,6 @@
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal
 
-
 DecisionType = Literal["Approved", "Partially Approved", "Rejected", "Manual Review"]
 
 

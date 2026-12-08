@@ -20,9 +20,9 @@
       "approved_amount": 1500.0,
       "deducted_amount": 0.0,
       "missing_documents": [],
-      "policy_reference": "Section 2: Per Diem & Meal Allowance",
-      "confidence": 1.0,
-      "explanation": "The claim is within the per-diem limit for meals in Pune and has a valid receipt attached. The claim was submitted on time and is not a duplicate submission.",
+      "policy_reference": "Section 2.1 (Per Diem & Meal Allowance) \u2013 Tier 1 city limit",
+      "confidence": 0.99,
+      "explanation": "The claimed meal expense of INR 1500 is within the Tier 1 per\u2011diem limit of INR 1800 for Pune. A valid receipt is attached, the expense date matches the receipt date, and the claim was submitted within the 30\u2011day window. No duplicate was found.",
       "tools_used": [
         "policy_lookup",
         "limit_checker",
@@ -34,7 +34,8 @@
       {
         "tool": "policy_lookup",
         "args": {
-          "query": "Meals"
+          "query": "Meals",
+          "policy_set": "default"
         },
         "result": {
           "query": "Meals",
@@ -50,7 +51,8 @@
         "args": {
           "amount": 1500,
           "category": "Meals",
-          "city": "Pune"
+          "city": "Pune",
+          "policy_set": "default"
         },
         "result": {
           "category": "Meals",
@@ -71,7 +73,8 @@
           "claim_date": "2026-06-12",
           "receipt_attached": true,
           "receipt_date": "2026-06-12",
-          "submitted_date": "2026-06-15"
+          "submitted_date": "2026-06-15",
+          "policy_set": "default"
         },
         "result": {
           "receipt_required": true,
@@ -89,6 +92,7 @@
           "date": "2026-06-12",
           "employee_id": "EMP-204",
           "vendor": "The Spice Route Restaurant",
+          "policy_set": "default",
           "claim_id": "CLM-1001"
         },
         "result": {
@@ -97,7 +101,8 @@
           "checked_against_history_size": 3
         }
       }
-    ]
+    ],
+    "policy_set": "default"
   },
   {
     "claim": {
@@ -121,8 +126,8 @@
       "deducted_amount": 800.0,
       "missing_documents": [],
       "policy_reference": "Section 2: Per Diem & Meal Allowance",
-      "confidence": 0.9,
-      "explanation": "The claim is partially approved because the amount exceeds the per-diem limit for meals in Pune. The excess amount is deducted, as per policy Section 2.3.",
+      "confidence": 0.95,
+      "explanation": "The claimed amount exceeds the Tier 1 per-diem limit for Pune (\u20b91800). Per policy, amounts above the limit are partially approved with the excess deducted. Receipt is attached and submission is timely.",
       "tools_used": [
         "policy_lookup",
         "limit_checker",
@@ -134,7 +139,8 @@
       {
         "tool": "policy_lookup",
         "args": {
-          "query": "Meals"
+          "query": "Meals",
+          "policy_set": "default"
         },
         "result": {
           "query": "Meals",
@@ -150,7 +156,8 @@
         "args": {
           "amount": 2600,
           "category": "Meals",
-          "city": "Pune"
+          "city": "Pune",
+          "policy_set": "default"
         },
         "result": {
           "category": "Meals",
@@ -171,7 +178,8 @@
           "claim_date": "2026-06-10",
           "receipt_attached": true,
           "receipt_date": "2026-06-10",
-          "submitted_date": "2026-06-11"
+          "submitted_date": "2026-06-11",
+          "policy_set": "default"
         },
         "result": {
           "receipt_required": true,
@@ -189,6 +197,7 @@
           "date": "2026-06-10",
           "employee_id": "EMP-118",
           "vendor": "Hotel Grand Court Restaurant",
+          "policy_set": "default",
           "claim_id": "CLM-1002"
         },
         "result": {
@@ -197,7 +206,8 @@
           "checked_against_history_size": 3
         }
       }
-    ]
+    ],
+    "policy_set": "default"
   },
   {
     "claim": {
@@ -218,25 +228,24 @@
       "claim_id": "CLM-1003",
       "decision": "Rejected",
       "approved_amount": 0.0,
-      "deducted_amount": 4100.0,
+      "deducted_amount": 0.0,
       "missing_documents": [
-        "receipt"
+        "Itemized hotel invoice"
       ],
       "policy_reference": "Section 3: Lodging / Hotel",
-      "confidence": 0.9,
-      "explanation": "The claim is rejected due to the lack of a required receipt and exceeding the nightly cap for the city. The claimed amount of 4100 is above the limit of 3200 for Nashik, a Tier 3 city.",
+      "confidence": 0.97,
+      "explanation": "The claim exceeds the Lodging nightly cap for Nashik (Tier3 limit \u20b93,200) and no itemized hotel invoice is attached. Policy Section 3.1 caps lodging per night, and Section 3.3 requires an invoice for amounts above \u20b91,500. Both conditions are violated, leading to rejection.",
       "tools_used": [
         "policy_lookup",
-        "limit_checker",
-        "receipt_validator",
-        "duplicate_detector"
+        "limit_checker"
       ]
     },
     "audit_trail": [
       {
         "tool": "policy_lookup",
         "args": {
-          "query": "Lodging"
+          "query": "Lodging",
+          "policy_set": "default"
         },
         "result": {
           "query": "Lodging",
@@ -244,7 +253,7 @@
             "Section 3: Lodging / Hotel",
             "Section 8: Currency & Rounding"
           ],
-          "context": "## Section 3: Lodging / Hotel\n3.1 Hotel stays must not exceed the nightly cap for the relevant city tier.\n3.2 Only standard/business category rooms are covered. Suite or premium upgrades require Manual Review with written justification.\n3.3 Lodging claims without an itemized hotel invoice are Rejected unless the amount is under \u20b91,500, in which case Manual Review may apply.\n\n## Section 8: Currency & Rounding\n8.1 All amounts in this policy and in claims are in INR (\u20b9) unless otherwise stated.\n8.2 Final approved amounts are rounded down to the nearest whole rupee."
+          "context": "## Section 3: Lodging / Hotel\n3.1 Hotel stays must not exceed the nightly cap for the relevant city tier.\n3.2 Only standard/business category rooms are covered. Suite or premium upgrades require Manual Review with written justification.\n3.3 Lodging claims without an itemized hotel invoice are Rejected unless the amount is under \u20b91,500, in which case Manual Review may apply.\n\n## Section 8: Currency & Rounding\n8.1 All amounts are in INR (\u20b9) unless otherwise stated.\n8.2 Final approved amounts are rounded down to the nearest whole rupee."
         }
       },
       {
@@ -252,7 +261,8 @@
         "args": {
           "amount": 4100,
           "category": "Lodging",
-          "city": "Nashik"
+          "city": "Nashik",
+          "policy_set": "default"
         },
         "result": {
           "category": "Lodging",
@@ -265,43 +275,9 @@
           "global_manual_review_threshold": 25000,
           "exceeds_global_manual_review_threshold": false
         }
-      },
-      {
-        "tool": "receipt_validator",
-        "args": {
-          "amount": 4100,
-          "claim_date": "2026-06-05",
-          "receipt_attached": false,
-          "receipt_date": null,
-          "submitted_date": "2026-06-20"
-        },
-        "result": {
-          "receipt_required": true,
-          "receipt_attached": false,
-          "date_mismatch": false,
-          "late_submission": false,
-          "issues": [
-            "Receipt required but not attached"
-          ],
-          "passed": false
-        }
-      },
-      {
-        "tool": "duplicate_detector",
-        "args": {
-          "amount": 4100,
-          "date": "2026-06-05",
-          "employee_id": "EMP-077",
-          "vendor": "City Stay Inn",
-          "claim_id": "CLM-1003"
-        },
-        "result": {
-          "is_likely_duplicate": false,
-          "matched_claims": [],
-          "checked_against_history_size": 3
-        }
       }
-    ]
+    ],
+    "policy_set": "default"
   },
   {
     "claim": {
@@ -321,16 +297,15 @@
     "decision": {
       "claim_id": "CLM-1004",
       "decision": "Manual Review",
-      "approved_amount": 25000.0,
-      "deducted_amount": 2500.0,
+      "approved_amount": 0.0,
+      "deducted_amount": 0.0,
       "missing_documents": [],
-      "policy_reference": "Section 4: Flight & Transportation",
-      "confidence": 0.9,
-      "explanation": "The claim is partially approved due to the excess amount above the city limit for flights. The business class upgrade requires VP-level sign-off, which is not provided in the claim. The receipt is attached and the submission is on time. [System override \u2192 Manual Review: Amount \u20b927500 exceeds global manual-review threshold of \u20b925000]",
+      "policy_reference": "Section 4.2: Business class requires VP-level sign-off and is otherwise Rejected.",
+      "confidence": 0.96,
+      "explanation": "The claim is for a business class flight upgrade. According to the policy (Section 4.2), business class travel requires VP-level sign-off and is otherwise rejected. No such approval is provided. Additionally, the claimed amount exceeds the city limit of \u20b925,000, triggering a manual review threshold, but the primary violation is the lack of required VP approval, leading to rejection. [System override \u2192 Manual Review: Amount \u20b927500 exceeds global manual-review threshold of \u20b925000]",
       "tools_used": [
         "policy_lookup",
         "limit_checker",
-        "receipt_validator",
         "duplicate_detector"
       ]
     },
@@ -338,7 +313,8 @@
       {
         "tool": "policy_lookup",
         "args": {
-          "query": "Flight"
+          "query": "Flight",
+          "policy_set": "default"
         },
         "result": {
           "query": "Flight",
@@ -354,7 +330,8 @@
         "args": {
           "amount": 27500,
           "category": "Flight",
-          "city": "Bengaluru"
+          "city": "Bengaluru",
+          "policy_set": "default"
         },
         "result": {
           "category": "Flight",
@@ -369,30 +346,13 @@
         }
       },
       {
-        "tool": "receipt_validator",
-        "args": {
-          "amount": 27500,
-          "claim_date": "2026-06-18",
-          "receipt_attached": true,
-          "receipt_date": "2026-06-18",
-          "submitted_date": "2026-06-19"
-        },
-        "result": {
-          "receipt_required": true,
-          "receipt_attached": true,
-          "date_mismatch": false,
-          "late_submission": false,
-          "issues": [],
-          "passed": true
-        }
-      },
-      {
         "tool": "duplicate_detector",
         "args": {
           "amount": 27500,
           "date": "2026-06-18",
           "employee_id": "EMP-204",
           "vendor": "IndiGo Airlines",
+          "policy_set": "default",
           "claim_id": "CLM-1004"
         },
         "result": {
@@ -401,7 +361,8 @@
           "checked_against_history_size": 3
         }
       }
-    ]
+    ],
+    "policy_set": "default"
   },
   {
     "claim": {
@@ -424,9 +385,9 @@
       "approved_amount": 0.0,
       "deducted_amount": 0.0,
       "missing_documents": [],
-      "policy_reference": "Section 2: Per Diem & Meal Allowance, Section 1: General Eligibility",
-      "confidence": 0.7,
-      "explanation": "The claim is a likely duplicate of a previously submitted claim and exceeds the per-diem limit for meals in Pune. The receipt is attached and the submission is within the time limit, but due to the potential duplication and excess amount, the claim requires manual review.",
+      "policy_reference": "Section 2: Per Diem & Meal Allowance",
+      "confidence": 0.9,
+      "explanation": "The claim exceeds the per-diem limit for Meals in Pune and would normally be partially approved, but the duplicate detector flagged this submission as a likely duplicate of a previous claim (CLM-1002). Due to the potential duplicate, the claim requires manual review to verify its validity.",
       "tools_used": [
         "policy_lookup",
         "limit_checker",
@@ -438,7 +399,8 @@
       {
         "tool": "policy_lookup",
         "args": {
-          "query": "Meals"
+          "query": "Meals",
+          "policy_set": "default"
         },
         "result": {
           "query": "Meals",
@@ -454,7 +416,8 @@
         "args": {
           "amount": 2580,
           "category": "Meals",
-          "city": "Pune"
+          "city": "Pune",
+          "policy_set": "default"
         },
         "result": {
           "category": "Meals",
@@ -475,7 +438,8 @@
           "claim_date": "2026-06-10",
           "receipt_attached": true,
           "receipt_date": "2026-06-10",
-          "submitted_date": "2026-06-22"
+          "submitted_date": "2026-06-22",
+          "policy_set": "default"
         },
         "result": {
           "receipt_required": true,
@@ -493,6 +457,7 @@
           "date": "2026-06-10",
           "employee_id": "EMP-118",
           "vendor": "Hotel Grand Court Restaurant",
+          "policy_set": "default",
           "claim_id": "CLM-1005"
         },
         "result": {
@@ -503,6 +468,7 @@
           "checked_against_history_size": 3
         }
       }
-    ]
+    ],
+    "policy_set": "default"
   }
 ]

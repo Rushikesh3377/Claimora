@@ -1,66 +1,60 @@
 """
-Tool functions available to the LLM agent.
-Each tool is a pure Python function, independently testable, with no LLM
-dependency. The LLM only decides WHEN and WHICH tools to call; the tools
-themselves are deterministic so results are trustworthy and auditable.
+Claimora tool layer.
+
+Key design point: every tool is parameterized by a `policy_set` (the
+tenant/company's policy folder under data/policies/<policy_set>/). The
+tools themselves contain zero company-specific logic — onboarding a new
+company means adding a new policy folder, not touching this file. This
+is what makes Claimora a platform rather than a single-purpose script.
 """
 import json
 import re
 from pathlib import Path
 from datetime import datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 
-DATA_DIR = Path(__file__).parent.parent / "data"
+POLICIES_DIR = Path(__file__).parent.parent / "data" / "policies"
 
-with open(DATA_DIR / "policy.md", encoding="utf-8") as f:
-    POLICY_TEXT = f.read()
-
-with open(DATA_DIR / "limits.json", encoding="utf-8") as f:
-    LIMITS = json.load(f)
-
-with open(DATA_DIR / "claim_history.json", encoding="utf-8") as f:
-    CLAIM_HISTORY = json.load(f)
-
-# Split policy into sections for lightweight retrieval (no vector DB needed
-# for a document this size — keyword/section matching is the right-sized
-# tool here; swapping in embeddings later is a drop-in change, noted in README).
 _SECTION_PATTERN = re.compile(r"^## (Section \d+: .+)$", re.MULTILINE)
 
 
-def _split_policy_sections():
-    matches = list(_SECTION_PATTERN.finditer(POLICY_TEXT))
+@lru_cache(maxsize=16)
+def _load_policy_set(policy_set: str):
+    """Load and cache a tenant's policy, limits, and claim history."""
+    base = POLICIES_DIR / policy_set
+    if not base.exists():
+        raise ValueError(f"Unknown policy set: '{policy_set}'. Available: {[p.name for p in POLICIES_DIR.iterdir() if p.is_dir()]}")
+
+    with open(base / "policy.md", encoding="utf-8") as f:
+        policy_text = f.read()
+    with open(base / "limits.json", encoding="utf-8") as f:
+        limits = json.load(f)
+    with open(base / "claim_history.json", encoding="utf-8") as f:
+        history = json.load(f)
+
+    matches = list(_SECTION_PATTERN.finditer(policy_text))
     sections = []
     for i, m in enumerate(matches):
         start = m.start()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(POLICY_TEXT)
-        sections.append({"title": m.group(1), "text": POLICY_TEXT[start:end].strip()})
-    return sections
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(policy_text)
+        sections.append({"title": m.group(1), "text": policy_text[start:end].strip()})
+
+    return {"sections": sections, "limits": limits, "history": history}
 
 
-POLICY_SECTIONS = _split_policy_sections()
-
-
-def policy_lookup(query: str) -> dict:
-    """
-    Retrieve the most relevant policy section(s) for a free-text query
-    (e.g. category name, 'duplicate', 'receipt requirements').
-    Simple relevance scoring via substring + sequence similarity —
-    sufficient for a single-page mock policy; would upgrade to embedding
-    similarity for a larger real policy corpus.
-    """
+def policy_lookup(query: str, policy_set: str = "default") -> dict:
+    """Retrieve the most relevant policy section(s) for a free-text query."""
+    data = _load_policy_set(policy_set)
     query_l = query.lower()
     scored = []
-    for sec in POLICY_SECTIONS:
+    for sec in data["sections"]:
         text_l = sec["text"].lower()
-        score = 0.0
-        if query_l in text_l:
-            score += 2.0
+        score = 2.0 if query_l in text_l else 0.0
         score += SequenceMatcher(None, query_l, sec["title"].lower()).ratio()
         scored.append((score, sec))
     scored.sort(key=lambda x: x[0], reverse=True)
-    top = [s for score, s in scored[:2] if score > 0.15]
-    if not top:
-        top = [scored[0][1]]
+    top = [s for score, s in scored[:2] if score > 0.15] or [scored[0][1]]
     return {
         "query": query,
         "matched_sections": [s["title"] for s in top],
@@ -68,53 +62,41 @@ def policy_lookup(query: str) -> dict:
     }
 
 
-def limit_checker(category: str, amount: float, city: str) -> dict:
-    """
-    Check a claimed amount against the policy limit table for the
-    claim's category and city tier. Returns whether it's within limit
-    and the excess amount if not.
-    """
-    tier = None
-    for tier_name, cities in LIMITS["city_tiers"].items():
+def limit_checker(category: str, amount: float, city: str, policy_set: str = "default") -> dict:
+    """Check a claimed amount against the tenant's limit table."""
+    data = _load_policy_set(policy_set)
+    limits = data["limits"]
+
+    tier = "Tier3"
+    for tier_name, cities in limits["city_tiers"].items():
         if city in cities:
             tier = tier_name
             break
-    if tier is None:
-        tier = "Tier3"  # conservative default for unknown cities
 
-    cat_limits = LIMITS["limits"].get(category)
+    cat_limits = limits["limits"].get(category)
     if cat_limits is None:
-        return {
-            "category": category,
-            "found": False,
-            "reason": f"No limit table entry for category '{category}'",
-        }
+        return {"category": category, "found": False, "reason": f"No limit table entry for category '{category}'"}
 
     limit = cat_limits.get(tier)
-    within_limit = amount <= limit
-    excess = max(0, amount - limit)
-
     return {
         "category": category,
         "city": city,
         "city_tier": tier,
         "limit": limit,
         "claimed_amount": amount,
-        "within_limit": within_limit,
-        "excess_amount": excess,
-        "global_manual_review_threshold": LIMITS["global_manual_review_threshold"],
-        "exceeds_global_manual_review_threshold": amount > LIMITS["global_manual_review_threshold"],
+        "within_limit": amount <= limit,
+        "excess_amount": max(0, amount - limit),
+        "global_manual_review_threshold": limits["global_manual_review_threshold"],
+        "exceeds_global_manual_review_threshold": amount > limits["global_manual_review_threshold"],
     }
 
 
 def receipt_validator(amount: float, receipt_attached: bool, receipt_date: str | None,
-                       claim_date: str, submitted_date: str) -> dict:
-    """
-    Validate receipt presence/requirement and check date consistency
-    and submission window per policy.
-    """
+                       claim_date: str, submitted_date: str, policy_set: str = "default") -> dict:
+    """Validate receipt presence/requirement and date consistency."""
+    data = _load_policy_set(policy_set)
     issues = []
-    receipt_required = amount > LIMITS["receipt_required_above"]
+    receipt_required = amount > data["limits"]["receipt_required_above"]
 
     if receipt_required and not receipt_attached:
         issues.append("Receipt required but not attached")
@@ -132,12 +114,10 @@ def receipt_validator(amount: float, receipt_attached: bool, receipt_date: str |
 
     late_submission = False
     try:
-        d_claim = datetime.fromisoformat(claim_date)
-        d_sub = datetime.fromisoformat(submitted_date)
-        days_to_submit = (d_sub - d_claim).days
-        if days_to_submit > 30:
+        days = (datetime.fromisoformat(submitted_date) - datetime.fromisoformat(claim_date)).days
+        if days > 30:
             late_submission = True
-            issues.append(f"Submitted {days_to_submit} days after expense date (>30 day policy window)")
+            issues.append(f"Submitted {days} days after expense date (>30 day policy window)")
     except ValueError:
         issues.append("Could not parse submitted_date")
 
@@ -151,25 +131,23 @@ def receipt_validator(amount: float, receipt_attached: bool, receipt_date: str |
     }
 
 
-def duplicate_detector(employee_id: str, amount: float, vendor: str, date: str, claim_id: str | None = None) -> dict:
-    """
-    Check the claim against historical claims for likely duplicates:
-    same employee, similar amount (+/-1%), same/similar vendor, date
-    within 2 days. Excludes the claim's own claim_id from matches so a
-    claim already present in history doesn't flag itself as a duplicate.
-    """
+def duplicate_detector(employee_id: str, amount: float, vendor: str, date: str,
+                        claim_id: str | None = None, policy_set: str = "default") -> dict:
+    """Check the claim against tenant claim history for likely duplicates."""
+    data = _load_policy_set(policy_set)
     try:
         claim_date = datetime.fromisoformat(date)
     except ValueError:
         return {"checked": False, "reason": "invalid date format", "is_likely_duplicate": False}
 
     matches = []
-    for hist in CLAIM_HISTORY:
+    for hist in data["history"]:
         if hist["employee_id"] != employee_id:
             continue
         if claim_id is not None and hist.get("claim_id") == claim_id:
             continue
-        try: hist_date = datetime.fromisoformat(hist["date"])
+        try:
+            hist_date = datetime.fromisoformat(hist["date"])
         except ValueError:
             continue
         date_close = abs((claim_date - hist_date).days) <= 2
@@ -181,22 +159,24 @@ def duplicate_detector(employee_id: str, amount: float, vendor: str, date: str, 
     return {
         "is_likely_duplicate": len(matches) > 0,
         "matched_claims": [m["claim_id"] for m in matches],
-        "checked_against_history_size": len(CLAIM_HISTORY),
+        "checked_against_history_size": len(data["history"]),
     }
 
 
-# Tool schema definitions for LLM function calling (Groq/OpenAI-style)
+def get_limits_config(policy_set: str = "default") -> dict:
+    """Expose the raw limits config (used by the engine for override checks)."""
+    return _load_policy_set(policy_set)["limits"]
+
+
 TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
             "name": "policy_lookup",
-            "description": "Retrieve relevant travel reimbursement policy text for a category or topic (e.g. 'Meals', 'Lodging', 'duplicate', 'receipt requirements'). Use this before deciding on any claim to ground the decision in actual policy.",
+            "description": "Retrieve relevant policy text for a category or topic. Always call this first for the claim's category.",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Topic or category to search policy for"}
-                },
+                "properties": {"query": {"type": "string", "description": "Topic or category to search policy for"}},
                 "required": ["query"],
             },
         },
@@ -205,14 +185,10 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "limit_checker",
-            "description": "Check a claimed amount against the policy limit table for its category and city. Returns whether within limit, and excess amount if over.",
+            "description": "Check a claimed amount against the limit table for its category and city.",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "category": {"type": "string"},
-                    "amount": {"type": "number"},
-                    "city": {"type": "string"},
-                },
+                "properties": {"category": {"type": "string"}, "amount": {"type": "number"}, "city": {"type": "string"}},
                 "required": ["category", "amount", "city"],
             },
         },
@@ -221,7 +197,7 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "receipt_validator",
-            "description": "Validate whether a claim has the required receipt, whether receipt date matches claim date, and whether it was submitted within the policy window.",
+            "description": "Validate receipt presence, date match, and submission window.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -239,14 +215,12 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "duplicate_detector",
-            "description": "Check if a claim is a likely duplicate of a previously submitted/approved claim by the same employee.",
+            "description": "Check if a claim is a likely duplicate of a previously submitted claim.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "employee_id": {"type": "string"},
-                    "amount": {"type": "number"},
-                    "vendor": {"type": "string"},
-                    "date": {"type": "string"},
+                    "employee_id": {"type": "string"}, "amount": {"type": "number"},
+                    "vendor": {"type": "string"}, "date": {"type": "string"},
                 },
                 "required": ["employee_id", "amount", "vendor", "date"],
             },
